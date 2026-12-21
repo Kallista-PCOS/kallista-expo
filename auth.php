@@ -5,11 +5,12 @@
 //           POST /auth.php?action=forgot_password
 //           POST /auth.php?action=reset_password
 //           POST /auth.php?action=update_profile
+//           POST /auth.php?action=upload_avatar (multipart/form-data)
 
 require_once 'config.php';
 
 $action = $_GET['action'] ?? '';
-$body   = getBody();
+$body   = ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($_FILES)) ? getBody() : [];
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     respond(['success' => false, 'message' => 'Method not allowed.'], 405);
@@ -227,7 +228,6 @@ if ($action === 'reset_password') {
 if ($action === 'update_profile') {
     $userId         = (int) ($body['user_id'] ?? 0);
     $name           = trim($body['name'] ?? '');
-    $avatar         = $body['avatar'] ?? null;
     $cycleLength    = $body['cycleLength']    ?? null;
     $periodDuration = $body['periodDuration'] ?? null;
 
@@ -243,8 +243,15 @@ if ($action === 'update_profile') {
         $params[] = $name;
     }
     if (array_key_exists('avatar', $body)) {
+        $avatarVal = is_string($body['avatar']) ? trim($body['avatar']) : null;
+        if ($avatarVal !== null && $avatarVal !== '' && preg_match('/^(file|content|ph):\/\//i', $avatarVal)) {
+            respond(['success' => false, 'message' => 'Local device URIs cannot be saved. Upload the image first.'], 400);
+        }
+        if ($avatarVal !== null && strlen($avatarVal) > 2048) {
+            respond(['success' => false, 'message' => 'Avatar value is too large. Upload as a file instead.'], 413);
+        }
         $fields[] = 'avatar = ?';
-        $params[] = $avatar;
+        $params[] = ($avatarVal === '') ? null : $avatarVal;
     }
     if ($cycleLength !== null) {
         $fields[] = 'cycle_length = ?';
@@ -259,6 +266,7 @@ if ($action === 'update_profile') {
         respond(['success' => false, 'message' => 'No fields to update.'], 400);
     }
 
+    $fields[] = 'updated_at = NOW()';
     $params[] = $userId;
 
     $db = getDB();
@@ -288,6 +296,82 @@ if ($action === 'update_profile') {
         ]);
     } catch (PDOException $e) {
         respond(['success' => false, 'message' => 'Could not update profile.'], 500);
+    }
+}
+
+// ── UPLOAD AVATAR (MULTIPART FILE -> LOCAL FALLBACK ON RAILWAY) ───────────
+if ($action === 'upload_avatar') {
+    $userId = (int) ($_POST['user_id'] ?? 0);
+    if (!$userId) {
+        respond(['success' => false, 'message' => 'Missing user_id.'], 400);
+    }
+
+    if (empty($_FILES['avatar']) || $_FILES['avatar']['error'] !== UPLOAD_ERR_OK) {
+        respond(['success' => false, 'message' => 'No valid image file uploaded.'], 400);
+    }
+
+    $file = $_FILES['avatar'];
+    if ($file['size'] > 3 * 1024 * 1024) {
+        respond(['success' => false, 'message' => 'Image must be 3 MB or smaller.'], 413);
+    }
+
+    $finfo  = new finfo(FILEINFO_MIME_TYPE);
+    $mime   = $finfo->file($file['tmp_name']);
+    $extMap = [
+        'image/jpeg' => 'jpg',
+        'image/png'  => 'png',
+        'image/webp' => 'webp',
+    ];
+    if (!isset($extMap[$mime])) {
+        respond(['success' => false, 'message' => 'Only JPG, PNG, and WEBP images are allowed.'], 400);
+    }
+
+    // Note: Railway container disk is ephemeral across redeploys; use external
+    // object storage (e.g., Cloudinary/S3/R2) for permanent persistence.
+    $uploadDir = __DIR__ . '/uploads/avatars';
+    if (!is_dir($uploadDir) && !mkdir($uploadDir, 0775, true)) {
+        respond(['success' => false, 'message' => 'Could not create upload directory.'], 500);
+    }
+
+    $filename = 'user_' . $userId . '_' . time() . '.' . $extMap[$mime];
+    $destPath = $uploadDir . '/' . $filename;
+
+    if (!move_uploaded_file($file['tmp_name'], $destPath)) {
+        respond(['success' => false, 'message' => 'Failed to save uploaded image.'], 500);
+    }
+
+    $scheme    = (!empty($_SERVER['HTTP_X_FORWARDED_PROTO'])) ? $_SERVER['HTTP_X_FORWARDED_PROTO'] : 'https';
+    $host      = $_SERVER['HTTP_HOST'] ?? 'kallista-expo-production.up.railway.app';
+    $baseDir   = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/\\');
+    $avatarUrl = $scheme . '://' . $host . ($baseDir ? $baseDir : '') . '/uploads/avatars/' . $filename;
+
+    $db = getDB();
+    try {
+        $stmt = $db->prepare('UPDATE users SET avatar = ?, updated_at = NOW() WHERE id = ?');
+        $stmt->execute([$avatarUrl, $userId]);
+
+        $stmt = $db->prepare(
+            'SELECT id, email, name, avatar, cycle_length, period_duration FROM users WHERE id = ?'
+        );
+        $stmt->execute([$userId]);
+        $updated = $stmt->fetch();
+
+        respond([
+            'success' => true,
+            'message' => 'Avatar uploaded.',
+            'avatar'  => $avatarUrl,
+            'user'    => [
+                'id'             => $updated['id'],
+                'user_id'        => $updated['id'],
+                'email'          => $updated['email'],
+                'name'           => $updated['name'],
+                'avatar'         => $updated['avatar'],
+                'cycleLength'    => (int) $updated['cycle_length'],
+                'periodDuration' => (int) $updated['period_duration'],
+            ],
+        ]);
+    } catch (PDOException $e) {
+        respond(['success' => false, 'message' => 'Could not save avatar.'], 500);
     }
 }
 
