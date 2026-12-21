@@ -1,17 +1,19 @@
 <?php
 // ─── Database Configuration ─────────────────────────────────────────────────
-// Reads from environment variables when present, or falls back to local XAMPP.
+// Reads from Railway environment variables when present, or falls back to local defaults.
 
-define('DB_HOST', getenv('MYSQLHOST') ?: '127.0.0.1');
-define('DB_NAME', getenv('MYSQLDATABASE') ?: 'kallista_app'); // Change to your exact database name in phpMyAdmin
-define('DB_USER', getenv('MYSQLUSER') ?: 'root');
-define('DB_PASS', getenv('MYSQLPASSWORD') ?: '');
-define('DB_PORT', getenv('MYSQLPORT') ?: '3306');
+$dbUrl = getenv('MYSQL_URL') ?: (getenv('DATABASE_URL') ?: ($_ENV['MYSQL_URL'] ?? $_ENV['DATABASE_URL'] ?? ''));
+$parsedUrl = $dbUrl ? parse_url($dbUrl) : [];
+
+define('DB_HOST', getenv('MYSQLHOST') ?: ($_ENV['MYSQLHOST'] ?? ($parsedUrl['host'] ?? 'mysql.railway.internal')));
+define('DB_NAME', getenv('MYSQLDATABASE') ?: ($_ENV['MYSQLDATABASE'] ?? (isset($parsedUrl['path']) ? ltrim($parsedUrl['path'], '/') : 'railway')));
+define('DB_USER', getenv('MYSQLUSER') ?: ($_ENV['MYSQLUSER'] ?? ($parsedUrl['user'] ?? 'root')));
+define('DB_PASS', getenv('MYSQLPASSWORD') ?: ($_ENV['MYSQLPASSWORD'] ?? ($parsedUrl['pass'] ?? '')));
+define('DB_PORT', getenv('MYSQLPORT') ?: ($_ENV['MYSQLPORT'] ?? (isset($parsedUrl['port']) ? (string)$parsedUrl['port'] : '3306')));
 
 // ─── API Base URL ───────────────────────────────────────────────────────────
 // Must match client.js's API_BASE exactly.
-define('API_BASE', 'http://10.221.54.221/kallista-expo/backend');
-
+define('API_BASE', 'https://kallista-expo-production.up.railway.app');
 // ─── SMTP Configuration (for password reset emails via PHPMailer) ──────────
 // Dedicated sending account (not a personal inbox) — kallista26.6.26@gmail.com
 // Requires 2-Step Verification enabled on this account, then an App Password
