@@ -1,0 +1,58 @@
+{
+  "expo": {
+    "name": "Kallista",
+    "slug": "kallista",
+    "version": "1.0.0",
+    "scheme": "kallista",
+    "orientation": "portrait",
+    "icon": "./src/assets/kallista-logo.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.kallista.app"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./src/assets/kallista-logo.png",
+        "backgroundColor": "#E8447A"
+      },
+      "package": "com.kallista.app"
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "plugins": [
+      "@react-native-community/datetimepicker",
+      "expo-video",
+      "expo-notifications",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Kallista needs access to your photos to set your profile picture."
+        }
+      ],
+      "expo-web-browser",
+      "expo-asset",
+      "expo-sharing",
+      "expo-status-bar",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./src/assets/kallista-logo.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#E8447A"
+        }
+      ]
+    ],
+    "updates": {
+      "enabled": false
+    },
+    "runtimeVersion": "1.0.0",
+    "extra": {
+      "eas": {
+        "projectId": "d5f01d55-a5bc-467f-847d-0009d18e5403"
+      }
+    },
+    "owner": "kallista-user"
+  }
+}

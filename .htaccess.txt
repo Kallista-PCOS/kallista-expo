@@ -1,0 +1,8 @@
+# Put this file next to community.php (same folder as chat.php / config.php).
+# Raises PHP's upload limits so videos can be posted. Works with Apache + mod_php (XAMPP default).
+# If you still see "too large" errors, edit php.ini instead (see below) and restart Apache.
+php_value upload_max_filesize 100M
+php_value post_max_size 110M
+php_value max_execution_time 300
+php_value max_input_time 300
+php_value memory_limit 256M
