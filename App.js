@@ -5,6 +5,7 @@ import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as Notifications from "expo-notifications";
+import Constants from "expo-constants";
 
 // ✅ Context
 import { UserProvider, UserContext } from "./src/screens/UserContext";
@@ -59,19 +60,26 @@ import walkingSteps from "./src/screens/steps/walkingSteps";
 import yogaSteps from "./src/screens/steps/yogaSteps";
 import SymptomGuidesScreen from "./src/screens/SymptomGuidesScreen";
 import UserGuideScreen from "./src/screens/UserGuideScreen";
-import HomeTourOverlayScreen from "./src/screens/HomeTourOverlayScreen"; 
+import HomeTourOverlayScreen from "./src/screens/HomeTourOverlayScreen";
 
 const Stack = createNativeStackNavigator();
+const IS_EXPO_GO = Constants.appOwnership === "expo";
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
+if (!IS_EXPO_GO) {
+  try {
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowAlert: true,
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      }),
+    });
+  } catch (err) {
+    console.warn("Could not set notification handler:", err);
+  }
+}
 
 function SocketBridge() {
   const { user } = useContext(UserContext);
@@ -85,6 +93,8 @@ function SocketBridge() {
 
 export default function App() {
   useEffect(() => {
+    if (IS_EXPO_GO) return;
+
     if (Platform.OS === "android") {
       Notifications.setNotificationChannelAsync("default", {
         name: "Medication Reminders",
@@ -95,15 +105,25 @@ export default function App() {
       }).catch((err) => console.warn("Could not create notification channel:", err));
     }
 
-    const subscription = Notifications.addNotificationResponseReceivedListener(
-      (response) => {
-        console.log(
-          "Notification tapped:",
-          response.notification.request.content.title
-        );
-      }
-    );
-    return () => subscription.remove();
+    let subscription;
+    try {
+      subscription = Notifications.addNotificationResponseReceivedListener(
+        (response) => {
+          console.log(
+            "Notification tapped:",
+            response.notification.request.content.title
+          );
+        }
+      );
+    } catch (err) {
+      console.warn("Could not attach notification listener:", err);
+    }
+
+    return () => {
+      try {
+        subscription?.remove();
+      } catch {}
+    };
   }, []);
 
   return (
