@@ -18,7 +18,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 // ── SIGN UP ──────────────────────────────────────────────────────────────────
 if ($action === 'signup') {
-    $email    = trim($body['email']    ?? '');
+    $email    = strtolower(trim((string) ($body['email'] ?? '')));
     $password = (string) ($body['password'] ?? '');
 
     // Optional profile fields sent by the Sign Up screen.
@@ -58,13 +58,14 @@ if ($action === 'signup') {
         if ($e->getCode() === '23000') {
             respond(['success' => false, 'message' => 'An account with this email already exists.'], 409);
         }
+        error_log('Signup SQL error: ' . $e->getMessage());
         respond(['success' => false, 'message' => 'Could not create account.'], 500);
     }
 }
 
 // ── LOG IN ───────────────────────────────────────────────────────────────────
 if ($action === 'login') {
-    $email    = trim($body['email']    ?? '');
+    $email    = strtolower(trim((string) ($body['email'] ?? '')));
     $password = (string) ($body['password'] ?? '');
 
     if (!$email || !$password) {
@@ -74,7 +75,7 @@ if ($action === 'login') {
     $db   = getDB();
     $stmt = $db->prepare(
         'SELECT id, email, password_hash, year_of_birth, name, avatar, cycle_length, period_duration
-         FROM users WHERE email = ?'
+         FROM users WHERE LOWER(TRIM(email)) = ? LIMIT 1'
     );
     $stmt->execute([$email]);
     $user = $stmt->fetch();
@@ -107,25 +108,23 @@ if ($action === 'login') {
 
 // ── FORGOT PASSWORD (SEND VERIFICATION CODE) ────────────────────────────────
 if ($action === 'forgot_password') {
-    $email     = trim($body['email'] ?? '');
-    $pushToken = trim($body['push_token'] ?? '');
+    $email     = strtolower(trim((string) ($body['email'] ?? '')));
+    $pushToken = trim((string) ($body['push_token'] ?? ''));
 
     if (!$email) {
         respond(['success' => false, 'message' => 'Email is required.'], 400);
     }
 
     $db   = getDB();
-    $stmt = $db->prepare('SELECT id FROM users WHERE email = ?');
+    $stmt = $db->prepare('SELECT id, email FROM users WHERE LOWER(TRIM(email)) = ? LIMIT 1');
     $stmt->execute([$email]);
     $user = $stmt->fetch();
 
-    $genericOk = [
-        'success' => true,
-        'message' => 'If an account exists for that email, a verification code has been sent.',
-    ];
-
     if (!$user) {
-        respond($genericOk);
+        respond([
+            'success' => false,
+            'message' => 'We could not find an account with that email address.',
+        ], 404);
     }
 
     $stmt = $db->prepare(
@@ -137,7 +136,10 @@ if ($action === 'forgot_password') {
     $recentReset = $stmt->fetch();
 
     if ($recentReset) {
-        respond($genericOk);
+        respond([
+            'success' => true,
+            'message' => 'A verification code was already sent recently. Please wait a minute before retrying.',
+        ]);
     }
 
     $code     = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
@@ -153,38 +155,46 @@ if ($action === 'forgot_password') {
         );
         $stmt->execute([$user['id'], $codeHash, $pushToken ?: null]);
     } catch (PDOException $e) {
+        error_log('Password reset insert error: ' . $e->getMessage());
         respond(['success' => false, 'message' => 'Could not generate a reset code.'], 500);
     }
 
-    $mailResult = sendResetCodeEmail($email, $code);
+    $mailResult = sendResetCodeEmail($user['email'], $code);
     if ($mailResult !== true) {
         error_log('Password reset email error: ' . $mailResult);
-        respond(['success' => false, 'message' => 'Could not send the verification email.'], 500);
+        respond([
+            'success' => false,
+            'message' => 'Could not send the verification email.',
+            'debug'   => $mailResult, // remove before final production submission
+        ], 500);
     }
 
     if ($pushToken) {
         sendPushNotificationWithCode($pushToken, $code);
     }
 
-    respond($genericOk);
+    respond([
+        'success' => true,
+        'message' => 'Verification code sent.',
+    ]);
 }
 
 // ── RESET PASSWORD (VERIFY CODE + UPDATE DATABASE) ──────────────────────────
 if ($action === 'reset_password') {
-    $email    = trim($body['email']        ?? '');
-    $code     = trim($body['code']         ?? '');
+    $email    = strtolower(trim((string) ($body['email'] ?? '')));
+    $code     = trim((string) ($body['code'] ?? ''));
     $password = (string) ($body['new_password'] ?? '');
 
     if (!$email || !$code || !$password) {
         respond(['success' => false, 'message' => 'Email, code, and new password are required.'], 400);
     }
 
-    if (strlen($password) < 6) {
-        respond(['success' => false, 'message' => 'Password must be at least 6 characters.'], 400);
+    if (strlen($password) < 8) {
+        respond(['success' => false, 'message' => 'Password must be at least 8 characters.'], 400);
     }
 
     $db   = getDB();
-    $stmt = $db->prepare('SELECT id FROM users WHERE email = ?');
+    $stmt = $db->prepare('SELECT id FROM users WHERE LOWER(TRIM(email)) = ? LIMIT 1');
     $stmt->execute([$email]);
     $user = $stmt->fetch();
 
@@ -209,7 +219,7 @@ if ($action === 'reset_password') {
     try {
         $db->beginTransaction();
 
-        $stmt = $db->prepare('UPDATE users SET password_hash = ? WHERE id = ?');
+        $stmt = $db->prepare('UPDATE users SET password_hash = ?, updated_at = NOW() WHERE id = ?');
         $stmt->execute([$hash, $user['id']]);
 
         $stmt = $db->prepare('UPDATE password_resets SET used = 1 WHERE id = ?');
@@ -220,6 +230,7 @@ if ($action === 'reset_password') {
         respond(['success' => true, 'message' => 'Password has been updated successfully.']);
     } catch (PDOException $e) {
         $db->rollBack();
+        error_log('Reset password SQL error: ' . $e->getMessage());
         respond(['success' => false, 'message' => 'Database error occurred.'], 500);
     }
 }
@@ -416,15 +427,18 @@ function sendPushNotificationWithCode(string $pushToken, string $code): void
 
 function sendResetCodeEmail(string $toEmail, string $code)
 {
-    // InfinityFree can't set environment variables, so the key comes from
-    // config.php (define('RESEND_API_KEY', '...')); getenv() stays as a fallback.
-    $apiKey = defined('RESEND_API_KEY') ? RESEND_API_KEY : (getenv('RESEND_API_KEY') ?: '');
+    // Prefer Railway/env variables first, then config.php constant fallback.
+    $apiKey = getenv('RESEND_API_KEY')
+        ?: ($_ENV['RESEND_API_KEY'] ?? (defined('RESEND_API_KEY') ? RESEND_API_KEY : ''));
     if ($apiKey === '') {
         return 'Missing RESEND_API_KEY configuration.';
     }
 
+    $from = getenv('MAIL_FROM')
+        ?: ($_ENV['MAIL_FROM'] ?? (defined('MAIL_FROM') ? MAIL_FROM : 'Kallista <onboarding@resend.dev>'));
+
     $payload = [
-        'from'    => 'Kallista <onboarding@resend.dev>',
+        'from'    => $from,
         'to'      => [$toEmail],
         'subject' => 'Your Kallista password reset code',
         'html'    => "<p>Your verification code is:</p><h2 style=\"letter-spacing:4px;\">{$code}</h2><p>This code expires in 15 minutes. If you didn't request this, you can ignore this email.</p>",
