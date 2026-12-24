@@ -390,6 +390,33 @@ respond(['success' => false, 'message' => 'Unknown action.'], 400);
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
+function readEnvOrConst(string $key, string $default = ''): string
+{
+    $candidates = [
+        $_ENV[$key] ?? null,
+        $_SERVER[$key] ?? null,
+        getenv($key),
+    ];
+
+    foreach ($candidates as $val) {
+        if (is_string($val)) {
+            $trimmed = trim($val);
+            if ($trimmed !== '') {
+                return $trimmed;
+            }
+        }
+    }
+
+    if (defined($key)) {
+        $constVal = trim((string) constant($key));
+        if ($constVal !== '') {
+            return $constVal;
+        }
+    }
+
+    return $default;
+}
+
 function sendPushNotificationWithCode(string $pushToken, string $code): void
 {
     $payload = [
@@ -427,15 +454,12 @@ function sendPushNotificationWithCode(string $pushToken, string $code): void
 
 function sendResetCodeEmail(string $toEmail, string $code)
 {
-    // Prefer Railway/env variables first, then config.php constant fallback.
-    $apiKey = getenv('RESEND_API_KEY')
-        ?: ($_ENV['RESEND_API_KEY'] ?? (defined('RESEND_API_KEY') ? RESEND_API_KEY : ''));
+    $apiKey = readEnvOrConst('RESEND_API_KEY', '');
     if ($apiKey === '') {
         return 'Missing RESEND_API_KEY configuration.';
     }
 
-    $from = getenv('MAIL_FROM')
-        ?: ($_ENV['MAIL_FROM'] ?? (defined('MAIL_FROM') ? MAIL_FROM : 'Kallista <onboarding@resend.dev>'));
+    $from = readEnvOrConst('MAIL_FROM', 'Kallista <onboarding@resend.dev>');
 
     $payload = [
         'from'    => $from,
