@@ -1,4 +1,10 @@
 <?php
+// Suppress HTML error output so API responses stay valid JSON on PHP 8.5+
+ini_set('display_errors', '0');
+ini_set('display_startup_errors', '0');
+ini_set('log_errors', '1');
+error_reporting(E_ALL);
+
 // ─── Database Configuration ─────────────────────────────────────────────────
 // Reads from Railway environment variables when present, or falls back to local defaults.
 
@@ -14,16 +20,12 @@ define('DB_PORT', getenv('MYSQLPORT') ?: ($_ENV['MYSQLPORT'] ?? (isset($parsedUr
 // ─── API Base URL ───────────────────────────────────────────────────────────
 // Must match client.js's API_BASE exactly.
 define('API_BASE', 'https://kallista-expo-production.up.railway.app');
-// ─── SMTP Configuration (for password reset emails via PHPMailer) ──────────
-// Dedicated sending account (not a personal inbox) — kallista26.6.26@gmail.com
-// Requires 2-Step Verification enabled on this account, then an App Password
-// created at https://myaccount.google.com/apppasswords — use that 16-character
-// app password below, NOT the account's normal login password.
 
+// ─── SMTP / Mail Configuration ──────────────────────────────────────────────
 define('SMTP_HOST', 'smtp.gmail.com');
 define('SMTP_PORT', 587);
-define('SMTP_USER', 'kallista26.6.26@gmail.com');    // dedicated sending account
-define('SMTP_PASS', 'ayeghwxvncpucnit');           // 16-char Gmail App Password — paste yours here
+define('SMTP_USER', 'kallista26.6.26@gmail.com');
+define('SMTP_PASS', 'ayeghwxvncpucnit');
 define('SMTP_FROM_EMAIL', 'kallista26.6.26@gmail.com');
 define('SMTP_FROM_NAME', 'Kallista');
 
@@ -31,18 +33,16 @@ define('SMTP_FROM_NAME', 'Kallista');
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type');
-header('Content-Type: application/json');
+header('Content-Type: application/json; charset=utf-8');
 
-// Handle preflight OPTIONS request
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
     exit();
 }
 
-// ─── PDO Connection ─────────────────────────────────────────────────────────
 function getDB() {
     try {
-        $pdo = new PDO(
+        return new PDO(
             'mysql:host=' . DB_HOST . ';port=' . DB_PORT . ';dbname=' . DB_NAME . ';charset=utf8mb4',
             DB_USER,
             DB_PASS,
@@ -51,22 +51,20 @@ function getDB() {
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             ]
         );
-        return $pdo;
     } catch (PDOException $e) {
+        error_log('DB connection failed: ' . $e->getMessage());
         http_response_code(500);
-        echo json_encode(['success' => false, 'message' => 'DB connection failed: ' . $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => 'DB connection failed']);
         exit();
     }
 }
 
-// ─── Helper: send JSON response ──────────────────────────────────────────────
 function respond($data, $code = 200) {
     http_response_code($code);
     echo json_encode($data);
     exit();
 }
 
-// ─── Helper: get request body as array ──────────────────────────────────────
 function getBody() {
     return json_decode(file_get_contents('php://input'), true) ?? [];
 }
