@@ -579,7 +579,6 @@ function sendResetCodeEmail(string $toEmail, string $code): array
         return $resend;
     }
 
-    // Fallback to Brevo HTTPS API if Resend is unconfigured or blocked by sandbox (403).
     $brevo = sendViaBrevo($toEmail, $subject, $html, $text);
     if ($brevo['ok'] === true) {
         return $brevo;
