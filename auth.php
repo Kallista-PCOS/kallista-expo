@@ -178,6 +178,9 @@ if ($action === 'forgot_password') {
     }
 
     $response = $genericOk;
+    if (!empty($mailResult['provider'])) {
+        $response['provider'] = $mailResult['provider'];
+    }
     if (!empty($mailResult['id'])) {
         $response['email_id'] = $mailResult['id'];
     }
@@ -451,11 +454,11 @@ function sendPushNotificationWithCode(string $pushToken, string $code): void
     }
 }
 
-function sendResetCodeEmail(string $toEmail, string $code): array
+function sendViaResend(string $toEmail, string $subject, string $html, string $text): array
 {
     $apiKey = readEnvOrConst('RESEND_API_KEY');
     if ($apiKey === '') {
-        return ['ok' => false, 'error' => 'Missing RESEND_API_KEY configuration.'];
+        return ['ok' => false, 'http' => 0, 'error' => 'Missing RESEND_API_KEY configuration.'];
     }
 
     $from = readEnvOrConst('RESEND_FROM', readEnvOrConst('MAIL_FROM', 'Kallista <onboarding@resend.dev>'));
@@ -463,14 +466,14 @@ function sendResetCodeEmail(string $toEmail, string $code): array
     $payload = [
         'from'    => $from,
         'to'      => [$toEmail],
-        'subject' => 'Your Kallista password reset code',
-        'html'    => "<p>Your verification code is:</p><h2 style=\"letter-spacing:4px;\">{$code}</h2><p>This code expires in 15 minutes. If you didn't request this, you can ignore this email.</p>",
-        'text'    => "Your verification code is: {$code}\nThis code expires in 15 minutes.",
+        'subject' => $subject,
+        'html'    => $html,
+        'text'    => $text,
     ];
 
     $ch = curl_init('https://api.resend.com/emails');
     if ($ch === false) {
-        return ['ok' => false, 'error' => 'Failed to initialize cURL.'];
+        return ['ok' => false, 'http' => 0, 'error' => 'Failed to initialize cURL for Resend.'];
     }
 
     curl_setopt_array($ch, [
@@ -489,21 +492,101 @@ function sendResetCodeEmail(string $toEmail, string $code): array
     $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
 
     if ($response === false) {
-        $errorMessage = 'Curl error: ' . curl_error($ch);
-        error_log($errorMessage);
-        return ['ok' => false, 'error' => $errorMessage];
+        return ['ok' => false, 'http' => $httpCode, 'error' => 'Resend curl error: ' . curl_error($ch)];
     }
 
     $decoded = json_decode($response, true);
-
     if ($httpCode === 200 || $httpCode === 201) {
         return [
-            'ok' => true,
-            'id' => is_array($decoded) ? ($decoded['id'] ?? null) : null,
+            'ok'       => true,
+            'provider' => 'resend',
+            'id'       => is_array($decoded) ? ($decoded['id'] ?? null) : null,
         ];
     }
 
-    $err = "HTTP {$httpCode}: {$response}";
-    error_log('Resend API error: ' . $err);
-    return ['ok' => false, 'error' => $err];
+    return [
+        'ok'    => false,
+        'http'  => $httpCode,
+        'error' => "Resend HTTP {$httpCode}: {$response}",
+    ];
+}
+
+function sendViaBrevo(string $toEmail, string $subject, string $html, string $text): array
+{
+    $apiKey = readEnvOrConst('BREVO_API_KEY');
+    if ($apiKey === '') {
+        return ['ok' => false, 'error' => 'Missing BREVO_API_KEY configuration.'];
+    }
+
+    $senderEmail = readEnvOrConst('BREVO_FROM', readEnvOrConst('SMTP_FROM_EMAIL', 'kallista26.6.26@gmail.com'));
+    $senderName  = readEnvOrConst('BREVO_FROM_NAME', readEnvOrConst('SMTP_FROM_NAME', 'Kallista'));
+
+    $payload = [
+        'sender'      => ['name' => $senderName, 'email' => $senderEmail],
+        'to'          => [['email' => $toEmail]],
+        'subject'     => $subject,
+        'htmlContent' => $html,
+        'textContent' => $text,
+    ];
+
+    $ch = curl_init('https://api.brevo.com/v3/smtp/email');
+    if ($ch === false) {
+        return ['ok' => false, 'error' => 'Failed to initialize cURL for Brevo.'];
+    }
+
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_POST           => true,
+        CURLOPT_HTTPHEADER     => [
+            'api-key: ' . $apiKey,
+            'Content-Type: application/json',
+            'Accept: application/json',
+        ],
+        CURLOPT_POSTFIELDS     => json_encode($payload),
+        CURLOPT_TIMEOUT        => 10,
+    ]);
+
+    $response = curl_exec($ch);
+    $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+
+    if ($response === false) {
+        return ['ok' => false, 'error' => 'Brevo curl error: ' . curl_error($ch)];
+    }
+
+    $decoded = json_decode($response, true);
+    if ($httpCode === 200 || $httpCode === 201 || $httpCode === 202) {
+        return [
+            'ok'       => true,
+            'provider' => 'brevo',
+            'id'       => is_array($decoded) ? ($decoded['messageId'] ?? null) : null,
+        ];
+    }
+
+    return [
+        'ok'    => false,
+        'error' => "Brevo HTTP {$httpCode}: {$response}",
+    ];
+}
+
+function sendResetCodeEmail(string $toEmail, string $code): array
+{
+    $subject = 'Your Kallista password reset code';
+    $html    = "<p>Your verification code is:</p><h2 style=\"letter-spacing:4px;\">{$code}</h2><p>This code expires in 15 minutes. If you didn't request this, you can ignore this email.</p>";
+    $text    = "Your verification code is: {$code}\nThis code expires in 15 minutes.";
+
+    $resend = sendViaResend($toEmail, $subject, $html, $text);
+    if ($resend['ok'] === true) {
+        return $resend;
+    }
+
+    // Fallback to Brevo HTTPS API if Resend is unconfigured or blocked by sandbox (403).
+    $brevo = sendViaBrevo($toEmail, $subject, $html, $text);
+    if ($brevo['ok'] === true) {
+        return $brevo;
+    }
+
+    return [
+        'ok'    => false,
+        'error' => $resend['error'] . ' | Fallback: ' . $brevo['error'],
+    ];
 }
