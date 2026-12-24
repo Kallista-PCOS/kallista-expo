@@ -21,11 +21,13 @@ if ($action === 'signup') {
     $email    = strtolower(trim((string) ($body['email'] ?? '')));
     $password = (string) ($body['password'] ?? '');
 
+    // Optional profile fields sent by the Sign Up screen.
     $age       = isset($body['age']) && is_numeric($body['age']) ? (int) $body['age'] : null;
     $cycleRaw  = strtolower(trim((string) ($body['cycle_type'] ?? '')));
     $cycleType = null;
     if (strpos($cycleRaw, 'regular') === 0)        $cycleType = 'regular';
     elseif (strpos($cycleRaw, 'irregular') === 0)  $cycleType = 'irregular';
+    // 'Not sure' stays NULL.
 
     if (!$email || !$password) {
         respond(['success' => false, 'message' => 'Email and password are required.'], 400);
@@ -56,7 +58,6 @@ if ($action === 'signup') {
         if ($e->getCode() === '23000') {
             respond(['success' => false, 'message' => 'An account with this email already exists.'], 409);
         }
-        error_log('Signup SQL error: ' . $e->getMessage());
         respond(['success' => false, 'message' => 'Could not create account.'], 500);
     }
 }
@@ -83,6 +84,9 @@ if ($action === 'login') {
     }
 
     $onboarded = !empty($user['year_of_birth']);
+
+    // Count a login as activity so the admin 'purge inactive patients' button
+    // (which uses updated_at) does not delete people who still use the app.
     $db->prepare('UPDATE users SET updated_at = NOW() WHERE id = ?')->execute([$user['id']]);
 
     respond([
@@ -105,38 +109,35 @@ if ($action === 'login') {
 if ($action === 'forgot_password') {
     $email     = strtolower(trim((string) ($body['email'] ?? '')));
     $pushToken = trim((string) ($body['push_token'] ?? ''));
-    $forceSend = !empty($body['force_resend']);
 
     if (!$email) {
         respond(['success' => false, 'message' => 'Email is required.'], 400);
     }
 
     $db   = getDB();
-    $stmt = $db->prepare('SELECT id, email FROM users WHERE LOWER(TRIM(email)) = ? LIMIT 1');
+    $stmt = $db->prepare('SELECT id FROM users WHERE LOWER(TRIM(email)) = ? LIMIT 1');
     $stmt->execute([$email]);
     $user = $stmt->fetch();
 
+    $genericOk = [
+        'success' => true,
+        'message' => 'If an account exists for that email, a verification code has been sent.',
+    ];
+
     if (!$user) {
-        respond([
-            'success' => false,
-            'message' => 'We could not find an account with that email address.',
-        ], 404);
+        respond($genericOk);
     }
 
-    if (!$forceSend) {
-        $stmt = $db->prepare(
-            'SELECT id FROM password_resets
-             WHERE user_id = ? AND used = 0 AND created_at > (NOW() - INTERVAL 60 SECOND)
-             ORDER BY id DESC LIMIT 1'
-        );
-        $stmt->execute([$user['id']]);
-        if ($stmt->fetch()) {
-            respond([
-                'success'  => true,
-                'cooldown' => true,
-                'message'  => 'A verification code was already sent within the last 60 seconds. Check your inbox/spam or wait before resending.',
-            ]);
-        }
+    $stmt = $db->prepare(
+        'SELECT id FROM password_resets
+         WHERE user_id = ? AND used = 0 AND created_at > (NOW() - INTERVAL 60 SECOND)
+         ORDER BY id DESC LIMIT 1'
+    );
+    $stmt->execute([$user['id']]);
+    $recentReset = $stmt->fetch();
+
+    if ($recentReset) {
+        respond($genericOk);
     }
 
     $code     = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
@@ -159,18 +160,16 @@ if ($action === 'forgot_password') {
         if ($db->inTransaction()) {
             $db->rollBack();
         }
-        error_log('Password reset insert error: ' . $e->getMessage());
         respond(['success' => false, 'message' => 'Could not generate a reset code.'], 500);
     }
 
-    $mailResult = sendResetCodeEmail($user['email'], $code);
-    if (!is_array($mailResult) || empty($mailResult['ok'])) {
-        $errDetail = is_array($mailResult) ? ($mailResult['error'] ?? 'Unknown mail error') : (string) $mailResult;
-        error_log('Password reset email error: ' . $errDetail);
+    $mailResult = sendResetCodeEmail($email, $code);
+    if ($mailResult['ok'] !== true) {
+        error_log('Password reset email error: ' . $mailResult['error']);
         respond([
             'success' => false,
             'message' => 'Could not send the verification email.',
-            'debug'   => $errDetail,
+            'debug'   => $mailResult['error'],
         ], 500);
     }
 
@@ -178,12 +177,11 @@ if ($action === 'forgot_password') {
         sendPushNotificationWithCode($pushToken, $code);
     }
 
-    respond([
-        'success'   => true,
-        'cooldown'  => false,
-        'message'   => 'Verification code sent.',
-        'email_id'  => $mailResult['id'] ?? null,
-    ]);
+    $response = $genericOk;
+    if (!empty($mailResult['id'])) {
+        $response['email_id'] = $mailResult['id'];
+    }
+    respond($response);
 }
 
 // ── RESET PASSWORD (VERIFY CODE + UPDATE DATABASE) ──────────────────────────
@@ -196,8 +194,8 @@ if ($action === 'reset_password') {
         respond(['success' => false, 'message' => 'Email, code, and new password are required.'], 400);
     }
 
-    if (strlen($password) < 8) {
-        respond(['success' => false, 'message' => 'Password must be at least 8 characters.'], 400);
+    if (strlen($password) < 6) {
+        respond(['success' => false, 'message' => 'Password must be at least 6 characters.'], 400);
     }
 
     $db   = getDB();
@@ -226,7 +224,7 @@ if ($action === 'reset_password') {
     try {
         $db->beginTransaction();
 
-        $stmt = $db->prepare('UPDATE users SET password_hash = ?, updated_at = NOW() WHERE id = ?');
+        $stmt = $db->prepare('UPDATE users SET password_hash = ? WHERE id = ?');
         $stmt->execute([$hash, $user['id']]);
 
         $stmt = $db->prepare('UPDATE password_resets SET used = 1 WHERE id = ?');
@@ -239,7 +237,6 @@ if ($action === 'reset_password') {
         if ($db->inTransaction()) {
             $db->rollBack();
         }
-        error_log('Reset password SQL error: ' . $e->getMessage());
         respond(['success' => false, 'message' => 'Database error occurred.'], 500);
     }
 }
@@ -247,7 +244,7 @@ if ($action === 'reset_password') {
 // ── UPDATE PROFILE (NAME / AVATAR URL / CYCLE SETTINGS) ─────────────────────
 if ($action === 'update_profile') {
     $userId         = (int) ($body['user_id'] ?? 0);
-    $name           = trim($body['name'] ?? '');
+    $name           = trim((string) ($body['name'] ?? ''));
     $cycleLength    = $body['cycleLength']    ?? null;
     $periodDuration = $body['periodDuration'] ?? null;
 
@@ -346,6 +343,8 @@ if ($action === 'upload_avatar') {
         respond(['success' => false, 'message' => 'Only JPG, PNG, and WEBP images are allowed.'], 400);
     }
 
+    // Note: Railway container disk is ephemeral across redeploys; use external
+    // object storage (e.g., Cloudinary/S3/R2) for permanent persistence.
     $uploadDir = __DIR__ . '/uploads/avatars';
     if (!is_dir($uploadDir) && !mkdir($uploadDir, 0775, true)) {
         respond(['success' => false, 'message' => 'Could not create upload directory.'], 500);
@@ -400,21 +399,16 @@ respond(['success' => false, 'message' => 'Unknown action.'], 400);
 function readEnvOrConst(string $key, string $default = ''): string
 {
     foreach ([$_ENV[$key] ?? null, $_SERVER[$key] ?? null, getenv($key)] as $val) {
-        if (is_string($val)) {
-            $trimmed = trim($val);
-            if ($trimmed !== '') {
-                return $trimmed;
-            }
+        if (is_string($val) && trim($val) !== '') {
+            return trim($val);
         }
     }
-
     if (defined($key)) {
-        $constVal = trim((string) constant($key));
-        if ($constVal !== '') {
-            return $constVal;
+        $val = constant($key);
+        if (is_string($val) && trim($val) !== '') {
+            return trim($val);
         }
     }
-
     return $default;
 }
 
@@ -430,6 +424,11 @@ function sendPushNotificationWithCode(string $pushToken, string $code): void
     ];
 
     $ch = curl_init('https://exp.host/--/api/v2/push/send');
+    if ($ch === false) {
+        error_log('Expo push curl_init failed');
+        return;
+    }
+
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_POST           => true,
@@ -442,25 +441,24 @@ function sendPushNotificationWithCode(string $pushToken, string $code): void
     ]);
 
     $response = curl_exec($ch);
-    if (curl_errno($ch)) {
+    if ($response === false) {
         error_log('Expo push send failed: ' . curl_error($ch));
-    } elseif ($response !== false) {
+    } else {
         $decoded = json_decode($response, true);
         if (isset($decoded['data']['status']) && $decoded['data']['status'] === 'error') {
             error_log('Expo push error: ' . json_encode($decoded['data']));
         }
     }
-    curl_close($ch);
 }
 
 function sendResetCodeEmail(string $toEmail, string $code): array
 {
-    $apiKey = readEnvOrConst('RESEND_API_KEY', '');
+    $apiKey = readEnvOrConst('RESEND_API_KEY');
     if ($apiKey === '') {
         return ['ok' => false, 'error' => 'Missing RESEND_API_KEY configuration.'];
     }
 
-    $from = readEnvOrConst('MAIL_FROM', 'Kallista <onboarding@resend.dev>');
+    $from = readEnvOrConst('RESEND_FROM', readEnvOrConst('MAIL_FROM', 'Kallista <onboarding@resend.dev>'));
 
     $payload = [
         'from'    => $from,
@@ -471,6 +469,10 @@ function sendResetCodeEmail(string $toEmail, string $code): array
     ];
 
     $ch = curl_init('https://api.resend.com/emails');
+    if ($ch === false) {
+        return ['ok' => false, 'error' => 'Failed to initialize cURL.'];
+    }
+
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_POST           => true,
@@ -484,23 +486,24 @@ function sendResetCodeEmail(string $toEmail, string $code): array
     ]);
 
     $response = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
 
-    if (curl_errno($ch)) {
+    if ($response === false) {
         $errorMessage = 'Curl error: ' . curl_error($ch);
         error_log($errorMessage);
-        curl_close($ch);
         return ['ok' => false, 'error' => $errorMessage];
     }
 
-    curl_close($ch);
+    $decoded = json_decode($response, true);
 
-    $decoded = json_decode((string) $response, true);
     if ($httpCode === 200 || $httpCode === 201) {
-        error_log('Resend sent ok: ' . ($decoded['id'] ?? 'no-id'));
-        return ['ok' => true, 'id' => $decoded['id'] ?? null];
+        return [
+            'ok' => true,
+            'id' => is_array($decoded) ? ($decoded['id'] ?? null) : null,
+        ];
     }
 
-    error_log("Resend API error ({$httpCode}): " . $response);
-    return ['ok' => false, 'error' => "HTTP {$httpCode}: {$response}"];
+    $err = "HTTP {$httpCode}: {$response}";
+    error_log('Resend API error: ' . $err);
+    return ['ok' => false, 'error' => $err];
 }
