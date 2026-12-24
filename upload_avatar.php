@@ -4,9 +4,9 @@
 //   user_id  (text field)
 //   avatar   (file field — the image)
 //
-// Saves the image to /uploads/avatars/ and updates users.avatar with a
-// public URL pointing at it. Returns that URL so the client can update
-// its local state immediately without waiting for a fresh login.
+// Uploads to Cloudinary when CLOUDINARY_CLOUD_NAME + CLOUDINARY_UPLOAD_PRESET
+// are configured (persistent across Railway redeploys), with a local disk
+// fallback for local/hotspot development.
 
 require_once 'config.php';
 
@@ -37,57 +37,103 @@ $allowedTypes = [
     'image/webp' => 'webp',
 ];
 
-// Use getimagesize() rather than trusting the client-supplied mime type,
-// since that can be spoofed — this actually reads the file header.
 $imageInfo = @getimagesize($file['tmp_name']);
 if ($imageInfo === false || !isset($allowedTypes[$imageInfo['mime']])) {
     respond(['success' => false, 'message' => 'File must be a JPG, PNG, or WEBP image.'], 400);
 }
 $extension = $allowedTypes[$imageInfo['mime']];
 
-// ── Save to disk ─────────────────────────────────────────────────────────
-$uploadDir = __DIR__ . '/uploads/avatars';
-if (!is_dir($uploadDir)) {
-    mkdir($uploadDir, 0755, true);
-}
-
-// Filename includes user_id + a random suffix, so re-uploading doesn't
-// collide with a cached copy of the old file at the same URL.
-$filename = 'user' . $userId . '_' . bin2hex(random_bytes(6)) . '.' . $extension;
-$destPath = $uploadDir . '/' . $filename;
-
-if (!move_uploaded_file($file['tmp_name'], $destPath)) {
-    respond(['success' => false, 'message' => 'Could not save the uploaded image.'], 500);
-}
-
-// ── Build the public URL ─────────────────────────────────────────────────
-// Derived from the current request. Behind ngrok the request arrives as
-// plain http, so also honour X-Forwarded-Proto and use https when ngrok
-// says the public request was https.
-$isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-    || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
-$scheme     = $isHttps ? 'https' : 'http';
-$host       = $_SERVER['HTTP_X_FORWARDED_HOST'] ?? $_SERVER['HTTP_HOST'];
-$scriptDir  = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/');
-$avatarUrl  = "{$scheme}://{$host}{$scriptDir}/uploads/avatars/{$filename}";
-
-// ── Update the database, and clean up the previous avatar file if any ────
 $db = getDB();
 $stmt = $db->prepare('SELECT avatar FROM users WHERE id = ?');
 $stmt->execute([$userId]);
 $existing = $stmt->fetch();
 
-$stmt = $db->prepare('UPDATE users SET avatar = ? WHERE id = ?');
-$stmt->execute([$avatarUrl, $userId]);
+$cloudName    = trim((string) (getenv('CLOUDINARY_CLOUD_NAME') ?: ($_ENV['CLOUDINARY_CLOUD_NAME'] ?? '')));
+$uploadPreset = trim((string) (getenv('CLOUDINARY_UPLOAD_PRESET') ?: ($_ENV['CLOUDINARY_UPLOAD_PRESET'] ?? '')));
+$folder       = trim((string) (getenv('CLOUDINARY_AVATAR_FOLDER') ?: 'kallista/avatars'));
 
-if (!empty($existing['avatar'])) {
-    $oldFilename = basename(parse_url($existing['avatar'], PHP_URL_PATH));
-    $oldPath = $uploadDir . '/' . $oldFilename;
-    // Only delete if it's actually inside our avatars folder — guards
-    // against a malformed old value ever causing a delete elsewhere.
-    if ($oldFilename && is_file($oldPath) && dirname(realpath($oldPath)) === realpath($uploadDir)) {
-        @unlink($oldPath);
+$avatarUrl = null;
+$storage   = 'local';
+
+// ── 1. Persistent external storage (Cloudinary) ──────────────────────────
+if ($cloudName !== '' && $uploadPreset !== '') {
+    $endpoint = "https://api.cloudinary.com/v1_1/{$cloudName}/image/upload";
+    $publicId = 'user_' . $userId . '_' . bin2hex(random_bytes(5));
+
+    $postFields = [
+        'file'          => new CURLFile($file['tmp_name'], $imageInfo['mime'], "avatar.{$extension}"),
+        'upload_preset' => $uploadPreset,
+        'folder'        => $folder,
+        'public_id'     => $publicId,
+    ];
+
+    $ch = curl_init($endpoint);
+    if ($ch === false) {
+        respond(['success' => false, 'message' => 'Failed to initialize upload client.'], 500);
+    }
+
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_POST           => true,
+        CURLOPT_POSTFIELDS     => $postFields,
+        CURLOPT_TIMEOUT        => 20,
+    ]);
+
+    $rawResponse = curl_exec($ch);
+    $httpCode    = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+
+    if ($rawResponse === false) {
+        error_log('Cloudinary upload curl error: ' . curl_error($ch));
+        respond(['success' => false, 'message' => 'Cloud upload failed.'], 502);
+    }
+
+    $decoded = json_decode($rawResponse, true);
+    if ($httpCode < 200 || $httpCode >= 300 || empty($decoded['secure_url'])) {
+        error_log("Cloudinary upload HTTP {$httpCode}: {$rawResponse}");
+        respond(['success' => false, 'message' => 'Cloud upload rejected the image.'], 502);
+    }
+
+    $avatarUrl = (string) $decoded['secure_url'];
+    $storage   = 'cloudinary';
+} else {
+    // ── 2. Local disk fallback (ephemeral on Railway without a Volume) ──
+    $uploadDir = __DIR__ . '/uploads/avatars';
+    if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true)) {
+        respond(['success' => false, 'message' => 'Could not create upload directory.'], 500);
+    }
+
+    $filename = 'user' . $userId . '_' . bin2hex(random_bytes(6)) . '.' . $extension;
+    $destPath = $uploadDir . '/' . $filename;
+
+    if (!move_uploaded_file($file['tmp_name'], $destPath)) {
+        respond(['success' => false, 'message' => 'Could not save the uploaded image.'], 500);
+    }
+
+    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+    $scheme    = $isHttps ? 'https' : 'http';
+    $host      = $_SERVER['HTTP_X_FORWARDED_HOST'] ?? $_SERVER['HTTP_HOST'];
+    $scriptDir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/');
+    $avatarUrl = "{$scheme}://{$host}{$scriptDir}/uploads/avatars/{$filename}";
+
+    // Clean up previous local avatar file only when it was stored locally.
+    if (!empty($existing['avatar']) && strpos($existing['avatar'], '/uploads/avatars/') !== false) {
+        $oldFilename = basename((string) parse_url($existing['avatar'], PHP_URL_PATH));
+        $oldPath     = $uploadDir . '/' . $oldFilename;
+        $realUpload  = realpath($uploadDir);
+        $realOld     = realpath($oldPath);
+        if ($oldFilename && $realUpload && $realOld && dirname($realOld) === $realUpload && is_file($realOld)) {
+            @unlink($realOld);
+        }
     }
 }
 
-respond(['success' => true, 'avatar' => $avatarUrl]);
+// ── Save permanent URL in MySQL ──────────────────────────────────────────
+$stmt = $db->prepare('UPDATE users SET avatar = ?, updated_at = NOW() WHERE id = ?');
+$stmt->execute([$avatarUrl, $userId]);
+
+respond([
+    'success' => true,
+    'avatar'  => $avatarUrl,
+    'storage' => $storage,
+]);
