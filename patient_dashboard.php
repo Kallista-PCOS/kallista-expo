@@ -12,13 +12,6 @@
  *
  * Action:
  *   GET  patient_dashboard.php?action=summary&user_id=1
- *
- * Note on the cycle-length/period-duration math: this is computed directly
- * here from period_logs (distinct logged dates grouped into "episodes" —
- * runs of consecutive calendar days, each treated as one period):
- *   - average period duration = average episode length in days
- *   - average cycle length = average gap between the START of consecutive
- *     episodes
  */
 
 require_once 'config.php';
@@ -63,7 +56,7 @@ function computeCycleSummary($pdo, $userId) {
   for ($i = 1; $i < count($episodes); $i++) {
     $cycleLengths[] = (strtotime($episodes[$i]['start']) - strtotime($episodes[$i - 1]['start'])) / 86400;
   }
-  $avgCycleLength = count($cycleLengths) > 0 ? round(array_sum($cycleLengths) / count($cycleLengths)) : 28; // fallback until 2+ periods logged
+  $avgCycleLength = count($cycleLengths) > 0 ? round(array_sum($cycleLengths) / count($cycleLengths)) : 28;
 
   $lastEpisode = end($episodes);
   $currentCycleDay = floor((strtotime(date('Y-m-d')) - strtotime($lastEpisode['start'])) / 86400) + 1;
@@ -84,16 +77,7 @@ switch ($action) {
     $userId = intval($_GET['user_id'] ?? 0);
     if (!$userId) fail("Missing user_id");
 
-    // Same subscriber-gating rule as appointments.php's list_my — full
-    // doctor feedback is a subscriber perk, free users get a preview.
-    // Enforced here server-side, not just hidden in the UI, so a free
-    // user can't read the full note by inspecting the network response.
-    $subStmt = $pdo->prepare("SELECT is_subscribed FROM users WHERE id = ?");
-    $subStmt->execute([$userId]);
-    $subRow = $subStmt->fetch();
-    $isSubscribed = $subRow ? (bool)$subRow['is_subscribed'] : false;
-
-    // --- Doctor's latest feedback / clinical note ---
+    // --- Doctor's latest feedback / clinical note (full access for all patients) ---
     $noteStmt = $pdo->prepare("
       SELECT dn.note, dn.updated_at, d.name AS doctor_name
       FROM doctor_notes dn
@@ -104,19 +88,6 @@ switch ($action) {
     ");
     $noteStmt->execute([$userId]);
     $doctorFeedback = $noteStmt->fetch() ?: null;
-
-    if ($doctorFeedback) {
-      $feedbackPreviewLength = 60;
-      $full = $doctorFeedback['note'];
-      $preview = mb_strlen($full) > $feedbackPreviewLength
-        ? mb_substr($full, 0, $feedbackPreviewLength) . '…'
-        : $full;
-      $doctorFeedback['note_preview'] = $preview;
-      $doctorFeedback['locked'] = !$isSubscribed;
-      if (!$isSubscribed) {
-        $doctorFeedback['note'] = $preview;
-      }
-    }
 
     // --- Cycle summary ---
     $cycleSummary = computeCycleSummary($pdo, $userId);
@@ -153,7 +124,6 @@ switch ($action) {
     respond([
       "success" => true,
       "doctor_feedback" => $doctorFeedback,
-      "is_subscribed" => $isSubscribed,
       "cycle_summary" => $cycleSummary,
       "recent_periods" => $recentPeriods,
       "recent_symptoms" => $recentSymptoms,
