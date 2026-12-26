@@ -88,7 +88,7 @@ switch ($action) {
     $stmt = $pdo->prepare("
       SELECT
         a.id, a.appointment_date, a.appointment_time, a.reason, a.status,
-        a.doctor_response_note,
+        a.doctor_response_note, a.updated_at,
         a.feedback_summary, a.visit_feedback, a.feedback_audience_tags, a.feedback_given_at,
         d.name AS doctor_name, d.specialization, d.hospital
       FROM appointments a
@@ -110,6 +110,7 @@ switch ($action) {
         "reason" => $a['reason'],
         "status" => $a['status'],
         "doctor_response_note" => $a['doctor_response_note'],
+        "updated_at" => $a['updated_at'],
         "doctor_name" => $a['doctor_name'],
         "specialization" => $a['specialization'],
         "hospital" => $a['hospital'],
