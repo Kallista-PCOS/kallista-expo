@@ -232,7 +232,7 @@ function friendlyDate($dateStr) {
                 <span class="block text-sm font-bold text-rose-950"><?= htmlspecialchars($doctor_name) ?></span>
                 <span class="inline-block bg-rose-100 text-rose-900 text-[11px] font-bold px-2 py-0.5 rounded-full border border-rose-200"><?= htmlspecialchars($doctor_specialty) ?></span>
             </div>
-            <a href="appointments.php" id="apptBellLink" class="relative text-sm font-semibold text-rose-800 hover:underline">
+            <a href="doctor_appointments.php" id="apptBellLink" class="relative text-sm font-semibold text-rose-800 hover:underline">
                 🔔 Appointments
                 <span id="apptBellBadge" class="hidden absolute -top-2 -right-3 bg-red-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.5"></span>
             </a>
@@ -322,7 +322,7 @@ function friendlyDate($dateStr) {
                                 <?= $next_appointment['status'] === 'pending' ? '<span class="text-amber-600 font-semibold">(awaiting your confirmation)</span>' : '' ?>
                             </span>
                         </div>
-                        <a href="appointments.php" class="ml-auto text-xs font-semibold text-indigo-700 hover:underline">Manage →</a>
+                        <a href="doctor_appointments.php" class="ml-auto text-xs font-semibold text-indigo-700 hover:underline">Manage →</a>
                     </div>
                 <?php endif; ?>
 

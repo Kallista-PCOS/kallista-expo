@@ -1,14 +1,28 @@
 <?php
-// db.php — shared database connection for the doctor portal.
-// Include this instead of repeating the PDO setup in every file.
+// db.php: shared database connection for the doctor portal.
 //
-// Uses the SAME Railway MySQL database as the patient app.
+// On Railway, MYSQLHOST / MYSQLPORT / MYSQLUSER / MYSQLPASSWORD / MYSQLDATABASE
+// are set automatically, so the doctor portal uses the SAME database as the
+// patient app (config.php reads the same variables). Host and port always come
+// from the same place. No password is stored in this file.
+//
+// Without those variables (your own PC with XAMPP) it falls back to local XAMPP.
+// This site cannot run on InfinityFree: free hosting blocks connections to a
+// remote database, and it would never see the app's bookings anyway.
 
-$host    = getenv('MYSQLHOST') ?: 'tramway.proxy.rlwy.net';
-$db      = getenv('MYSQLDATABASE') ?: 'railway';
-$user    = getenv('MYSQLUSER') ?: 'root';
-$pass    = getenv('MYSQLPASSWORD') ?: 'uVCMlgUlIZsAbxIJpOixFOqJKqpWYkSA';
-$port    = getenv('MYSQLPORT') ?: '36360';
+$host = getenv('MYSQLHOST');
+if ($host) {
+    $port = getenv('MYSQLPORT') ?: '3306';
+    $db   = getenv('MYSQLDATABASE') ?: 'railway';
+    $user = getenv('MYSQLUSER') ?: 'root';
+    $pass = getenv('MYSQLPASSWORD') ?: '';
+} else {
+    $host = '127.0.0.1';
+    $port = '3306';
+    $db   = 'kallista_app';
+    $user = 'root';
+    $pass = '';
+}
 $charset = 'utf8mb4';
 
 try {

@@ -2,12 +2,13 @@
 session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax']);
 session_start();
 
-// Database Configuration: same Railway database as the patient app
-$host = 'tramway.proxy.rlwy.net';
-$db   = 'railway';
-$user = 'root';
-$pass = 'uVCMlgUlIZsAbxIJpOixFOqJKqpWYkSA';
-$port = 36360;
+// Database: same database as the patient app. On Railway the MYSQL* variables are set
+// automatically; without them it falls back to local XAMPP. No password in this file.
+$host = getenv('MYSQLHOST') ?: '127.0.0.1';
+$port = getenv('MYSQLHOST') ? (int) (getenv('MYSQLPORT') ?: 3306) : 3306;
+$db   = getenv('MYSQLHOST') ? (getenv('MYSQLDATABASE') ?: 'railway') : 'kallista_app';
+$user = getenv('MYSQLHOST') ? (getenv('MYSQLUSER') ?: 'root') : 'root';
+$pass = getenv('MYSQLHOST') ? (getenv('MYSQLPASSWORD') ?: '') : '';
 
 mysqli_report(MYSQLI_REPORT_OFF);
 $conn = new mysqli($host, $user, $pass, $db, $port);
