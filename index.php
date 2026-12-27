@@ -146,19 +146,17 @@ $hydratedToday = (int)$hydratedTodayStmt->fetchColumn();
 $stmt = $pdo->prepare("
     SELECT u.id, u.name, u.email, u.age, u.cycle_type, u.cycle_length,
            COALESCE(hl.water_count, 0) AS today_water,
-           dn.updated_at AS reviewed_at, dn.distress_flagged AS review_flagged
+           (SELECT MAX(dn.updated_at) FROM doctor_notes dn
+             WHERE dn.patient_id = u.id AND dn.doctor_id = ?) AS reviewed_at,
+           (SELECT dn2.distress_flagged FROM doctor_notes dn2
+             WHERE dn2.patient_id = u.id AND dn2.doctor_id = ?
+             ORDER BY dn2.updated_at DESC, dn2.id DESC LIMIT 1) AS review_flagged
     FROM users u
     LEFT JOIN health_logs hl
            ON hl.user_id = u.id AND hl.log_date = CURDATE()
-    LEFT JOIN (
-        SELECT patient_id, distress_flagged, updated_at
-        FROM doctor_notes
-        WHERE doctor_id = ?
-        GROUP BY patient_id
-    ) dn ON dn.patient_id = u.id
     ORDER BY u.name ASC
 ");
-$stmt->execute([$current_doctor_id]);
+$stmt->execute([$current_doctor_id, $current_doctor_id]);
 $patients = $stmt->fetchAll();
 
 $riskBands = [
