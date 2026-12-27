@@ -253,8 +253,8 @@ switch ($action) {
     $imageBase64 = $input['image_base64'] ?? null;
     $caption = trim($input['caption'] ?? '');
     
-    $replyToText = trim($input['reply_to_text'] ?? null);
-    $replyToImage = trim($input['reply_to_image'] ?? null);
+    $replyToText  = trim($input['reply_to_text'] ?? '') ?: null;
+    $replyToImage = trim($input['reply_to_image'] ?? '') ?: null;
 
     if (!$userId || !$roomId) fail("Missing user_id or room_id");
     if (!$imageBase64) fail("No image provided");
@@ -264,14 +264,14 @@ switch ($action) {
     if (!$check->fetch()) fail("Not a participant of this room", 403);
 
     $uploadDir = __DIR__ . '/uploads/chat';
-    if (!is_dir($uploadDir)) mkdir($uploadDir, 0755, true);
+    if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true)) fail("Could not create upload folder", 500);
 
     $clean = preg_replace('#^data:image/\w+;base64,#', '', $imageBase64);
     $binary = base64_decode($clean);
     if ($binary === false) fail("Invalid image data");
 
     $filename = uniqid('chat_', true) . '.jpg';
-    file_put_contents("$uploadDir/$filename", $binary);
+    if (file_put_contents("$uploadDir/$filename", $binary) === false) fail("Could not save the image", 500);
     $imagePath = "uploads/chat/$filename";
 
     $stmt = $pdo->prepare("INSERT INTO chat_messages (room_id, sender_id, text, image_path, reply_to_text, reply_to_image) VALUES (?, ?, ?, ?, ?, ?)");
