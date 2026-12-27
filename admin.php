@@ -2,20 +2,9 @@
 session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax']);
 session_start();
 
-// Database: same database as the patient app. On Railway the MYSQL* variables are set
-// automatically; without them it falls back to local XAMPP. No password in this file.
-$host = getenv('MYSQLHOST') ?: '127.0.0.1';
-$port = getenv('MYSQLHOST') ? (int) (getenv('MYSQLPORT') ?: 3306) : 3306;
-$db   = getenv('MYSQLHOST') ? (getenv('MYSQLDATABASE') ?: 'railway') : 'kallista_app';
-$user = getenv('MYSQLHOST') ? (getenv('MYSQLUSER') ?: 'root') : 'root';
-$pass = getenv('MYSQLHOST') ? (getenv('MYSQLPASSWORD') ?: '') : '';
-
-mysqli_report(MYSQLI_REPORT_OFF);
-$conn = new mysqli($host, $user, $pass, $db, $port);
-if ($conn->connect_error) {
-    die("<div style='color: red; padding: 20px; font-family: sans-serif;'>Database Connection Failed: " . htmlspecialchars($conn->connect_error) . "</div>");
-}
-$conn->set_charset('utf8mb4');
+// Database: same PDO connection the doctor portal uses (db.php sets $pdo).
+// This page uses PDO only, because Railway's PHP does not include the older MySQL extension.
+require_once __DIR__ . '/db.php';
 
 // ─── 1. Handle Admin Logout ─────────────────────────────────────────────────
 if (isset($_GET['admin_logout'])) {
@@ -32,14 +21,15 @@ if (empty($_SESSION['is_admin'])) {
         $email = trim($_POST['admin_email'] ?? '');
         $password = $_POST['admin_password'] ?? '';
 
-        $stmt = $conn->prepare("SELECT id, name, email, password_hash FROM admins WHERE email = ? LIMIT 1");
-        if ($stmt) {
-            $stmt->bind_param('s', $email);
-            $stmt->execute();
-            $result = $stmt->get_result();
-            $admin = $result->fetch_assoc();
-            $stmt->close();
-
+        $admin = null;
+        try {
+            $stmt = $pdo->prepare("SELECT id, name, email, password_hash FROM admins WHERE email = ? LIMIT 1");
+            $stmt->execute([$email]);
+            $admin = $stmt->fetch() ?: null;
+        } catch (Throwable $e) {
+            error_log('admin login lookup failed: ' . $e->getMessage());
+        }
+        {
             $isValidPassword = false;
             if ($admin) {
                 if (password_verify($password, $admin['password_hash'])) {
@@ -199,53 +189,49 @@ if ($validPost && isset($_POST['update_doctor'])) {
     $specialization = trim($_POST['specialization'] ?? '');
     $hospital = trim($_POST['hospital'] ?? '');
 
-    $stmt = $conn->prepare("UPDATE doctors SET specialization = ?, hospital = ? WHERE id = ?");
-    $stmt->bind_param('ssi', $specialization, $hospital, $doctor_id);
-    if ($stmt->execute()) {
+    try {
+        $stmt = $pdo->prepare("UPDATE doctors SET specialization = ?, hospital = ? WHERE id = ?");
+        $stmt->execute([$specialization, $hospital, $doctor_id]);
         $message = "Doctor profile successfully updated.";
-    } else {
-        $message = "Error updating doctor: " . $conn->error;
+    } catch (Throwable $e) {
+        $message = "Error updating doctor: " . $e->getMessage();
         $messageType = "error";
     }
-    $stmt->close();
 }
 
 // 2. Handle Doctor Resignation (Secure Removal)
 if ($validPost && isset($_POST['resign_doctor'])) {
     $doctor_id = intval($_POST['resign_doctor']);
-    $stmt = $conn->prepare("DELETE FROM doctors WHERE id = ?");
-    $stmt->bind_param('i', $doctor_id);
-    if ($stmt->execute()) {
+    try {
+        $stmt = $pdo->prepare("DELETE FROM doctors WHERE id = ?");
+        $stmt->execute([$doctor_id]);
         $message = "Doctor record removed due to resignation.";
-    } else {
-        $message = "Error removing doctor record: " . $conn->error;
+    } catch (Throwable $e) {
+        $message = "Error removing doctor record: " . $e->getMessage();
         $messageType = "error";
     }
-    $stmt->close();
 }
 
 // 3. Handle Individual Patient Deletion (By ID)
 if ($validPost && isset($_POST['delete_patient_id'])) {
     $patient_id = intval($_POST['delete_patient_id']);
-    $stmt = $conn->prepare("DELETE FROM users WHERE id = ?");
-    $stmt->bind_param('i', $patient_id);
-    if ($stmt->execute()) {
+    try {
+        $stmt = $pdo->prepare("DELETE FROM users WHERE id = ?");
+        $stmt->execute([$patient_id]);
         $message = "Patient account and email successfully deleted.";
-    } else {
-        $message = "Error deleting patient: " . $conn->error;
+    } catch (Throwable $e) {
+        $message = "Error deleting patient: " . $e->getMessage();
         $messageType = "error";
     }
-    $stmt->close();
 }
 
 // 4. Handle Inactive Patient Purge (> 1 Month Inactivity)
 if ($validPost && isset($_POST['purge_patients'])) {
-    $purge_sql = "DELETE FROM users WHERE updated_at < (NOW() - INTERVAL 1 MONTH)";
-    if ($conn->query($purge_sql)) {
-        $affected = $conn->affected_rows;
+    try {
+        $affected = $pdo->exec("DELETE FROM users WHERE updated_at < (NOW() - INTERVAL 1 MONTH)");
         $message = "Successfully cleaned up $affected inactive patient account(s).";
-    } else {
-        $message = "Error purging inactive patients: " . $conn->error;
+    } catch (Throwable $e) {
+        $message = "Error purging inactive patients: " . $e->getMessage();
         $messageType = "error";
     }
 }
@@ -371,9 +357,10 @@ if ($validPost && isset($_POST['purge_patients'])) {
                         </thead>
                         <tbody>
                             <?php
-                            $doc_query = $conn->query("SELECT id, name, email, specialization, hospital FROM doctors");
-                            if ($doc_query && $doc_query->num_rows > 0):
-                                while ($doc = $doc_query->fetch_assoc()):
+                            try { $doctors = $pdo->query("SELECT id, name, email, specialization, hospital FROM doctors")->fetchAll(); }
+                            catch (Throwable $e) { $doctors = []; }
+                            if ($doctors):
+                                foreach ($doctors as $doc):
                             ?>
                             <tr>
                                 <form method="POST">
@@ -395,7 +382,7 @@ if ($validPost && isset($_POST['purge_patients'])) {
                                 </form>
                             </tr>
                             <?php
-                                endwhile;
+                                endforeach;
                             else:
                             ?>
                             <tr><td colspan="6" style="text-align: center; color: #7f8c8d;">No doctor records found.</td></tr>
@@ -432,9 +419,10 @@ if ($validPost && isset($_POST['purge_patients'])) {
                         </thead>
                         <tbody>
                             <?php
-                            $pat_query = $conn->query("SELECT id, name, email, cycle_type, updated_at FROM users");
-                            if ($pat_query && $pat_query->num_rows > 0):
-                                while ($pat = $pat_query->fetch_assoc()):
+                            try { $patientRows = $pdo->query("SELECT id, name, email, cycle_type, updated_at FROM users")->fetchAll(); }
+                            catch (Throwable $e) { $patientRows = []; }
+                            if ($patientRows):
+                                foreach ($patientRows as $pat):
                                     $is_inactive = (strtotime($pat['updated_at']) < strtotime('-1 month'));
                             ?>
                             <tr class="<?= $is_inactive ? 'inactive-row' : '' ?>">
@@ -459,7 +447,7 @@ if ($validPost && isset($_POST['purge_patients'])) {
                                 </td>
                             </tr>
                             <?php
-                                endwhile;
+                                endforeach;
                             else:
                             ?>
                             <tr><td colspan="7" style="text-align: center; color: #7f8c8d;">No patient records found.</td></tr>
