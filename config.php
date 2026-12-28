@@ -25,7 +25,7 @@ define('API_BASE', 'https://kallista-expo-production.up.railway.app');
 define('SMTP_HOST', 'smtp.gmail.com');
 define('SMTP_PORT', 587);
 define('SMTP_USER', 'kallista26.6.26@gmail.com');
-define('SMTP_PASS', 'ayeghwxvncpucnit');
+define('SMTP_PASS', 'mwqtijzrgryhxewa');
 define('SMTP_FROM_EMAIL', 'kallista26.6.26@gmail.com');
 define('SMTP_FROM_NAME', 'Kallista');
 
