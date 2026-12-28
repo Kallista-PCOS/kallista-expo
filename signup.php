@@ -7,23 +7,17 @@ if (isset($_SESSION['doctor_id'])) {
 }
 
 require_once 'db.php';
-require_once __DIR__ . '/portal_config.php'; // defines DOCTOR_INVITE_CODE (keep this file private)
 
 $error = ""; $success = "";
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $name = trim($_POST['name']);
-    $email = trim($_POST['email']);
-    $specialization = trim($_POST['specialization']);
-    $licence_number = trim($_POST['licence_number']);
-    $password = $_POST['password'];
-    $invite = trim($_POST['invite_code'] ?? '');
+    $name = trim($_POST['name'] ?? '');
+    $email = trim($_POST['email'] ?? '');
+    $specialization = trim($_POST['specialization'] ?? '');
+    $licence_number = trim($_POST['licence_number'] ?? '');
+    $password = $_POST['password'] ?? '';
 
-    // Only people who were given the clinic's invite code may register as a doctor.
-    if (!defined('DOCTOR_INVITE_CODE') || DOCTOR_INVITE_CODE === '' || !hash_equals(DOCTOR_INVITE_CODE, $invite)) {
-        $error = "A valid invite code from the clinic administrator is required.";
-    } elseif (!empty($name) && !empty($email) && !empty($specialization) && !empty($licence_number) && !empty($password)) {
-
+    if (!empty($name) && !empty($email) && !empty($specialization) && !empty($licence_number) && !empty($password)) {
         $stmt = $pdo->prepare("SELECT id FROM doctors WHERE email = ?");
         $stmt->execute([$email]);
         if ($stmt->fetch()) {
@@ -36,10 +30,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 $hashedPassword = password_hash($password, PASSWORD_BCRYPT);
 
-                // ✅ Fixed: insert into `password_hash`, matching the real
-                // column name. The old query inserted into a `password`
-                // column that doesn't exist on this table, so every signup
-                // would have failed with a database error.
                 $insert = $pdo->prepare("INSERT INTO doctors (name, email, specialization, licence_number, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
 
                 if ($insert->execute([$name, $email, $specialization, $licence_number, $hashedPassword])) {
@@ -86,10 +76,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div>
                 <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Licence Number</label>
                 <input type="text" name="licence_number" class="w-full text-sm p-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-rose-900 focus:outline-none" placeholder="e.g. MMC12345" required>
-            </div>
-            <div>
-                <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Invite Code</label>
-                <input type="text" name="invite_code" autocomplete="off" class="w-full text-sm p-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-rose-900 focus:outline-none" placeholder="Given by the administrator" required>
             </div>
             <div>
                 <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Password</label>
