@@ -29,28 +29,16 @@ if (empty($_SESSION['is_admin'])) {
         } catch (Throwable $e) {
             error_log('admin login lookup failed: ' . $e->getMessage());
         }
-        {
-            $isValidPassword = false;
-            if ($admin) {
-                if (password_verify($password, $admin['password_hash'])) {
-                    $isValidPassword = true;
-                } elseif (
-                    strcasecmp($admin['email'], 'nursabrinaafzan@gmail.com') === 0
-                    && $admin['password_hash'] === 'sabrina'
-                    && $password === 'sabrina'
-                ) {
-                    $isValidPassword = true;
-                }
-            }
 
-            if ($admin && $isValidPassword) {
-                session_regenerate_id(true);
-                $_SESSION['is_admin'] = true;
-                $_SESSION['admin_id'] = $admin['id'];
-                $_SESSION['admin_name'] = $admin['name'];
-                header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?'));
-                exit;
-            }
+        $isValidPassword = $admin && password_verify($password, $admin['password_hash']);
+
+        if ($isValidPassword) {
+            session_regenerate_id(true);
+            $_SESSION['is_admin'] = true;
+            $_SESSION['admin_id'] = $admin['id'];
+            $_SESSION['admin_name'] = $admin['name'];
+            header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?'));
+            exit;
         }
 
         $loginError = 'Incorrect email or password.';
@@ -148,7 +136,7 @@ if (empty($_SESSION['is_admin'])) {
 
             <div class="form-group">
                 <label for="admin_email">Email Address</label>
-                <input type="email" id="admin_email" name="admin_email" placeholder="nursabrinaafzan@gmail.com" required>
+                <input type="email" id="admin_email" name="admin_email" placeholder="admin@example.com" required>
             </div>
 
             <div class="form-group">
